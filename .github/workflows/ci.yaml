@@ -85,8 +85,17 @@ jobs:
       - name: Publish to GitHub Packages
         working-directory: backend
         run: |
+          ./mvnw -B -q help:evaluate \
+            -Dexpression=project.build.finalName \
+            -Doutput="$RUNNER_TEMP/backend-final-name.txt"
+
+          JAR_NAME=$(cat "$RUNNER_TEMP/backend-final-name.txt")
+
+          echo "Publishing: ${JAR_NAME}.jar"
+          test -f "target/${JAR_NAME}.jar"
+
           ./mvnw deploy:deploy-file \
-            -Dfile=target/backend-0.0.1-SNAPSHOT.jar \
+            -Dfile="target/${JAR_NAME}.jar" \
             -DpomFile=pom.xml \
             -DrepositoryId=github \
             -Durl=https://maven.pkg.github.com/pben9912/webfejlesztes_spring
