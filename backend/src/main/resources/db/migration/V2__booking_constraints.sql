@@ -7,7 +7,7 @@ ALTER TABLE bookings
 ALTER TABLE bookings
     ADD CONSTRAINT bookings_no_overlap
     EXCLUDE USING gist (
-    accommodation_id WITH =,
-    daterange(check_in, check_out, '[)') WITH &&
-)
-WHERE (status = 'CONFIRMED');
+            accommodation_id WITH =,
+            daterange(check_in, check_out, '[)') WITH &&
+        )
+        WHERE (status = 'CONFIRMED');
