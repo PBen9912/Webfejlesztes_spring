@@ -2,17 +2,23 @@ name: StayManager CI
 
 on:
   push:
-    branches: [main]
+    branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches:
       - main
 
+concurrency:
+  group: staymanager-ci-${{github.ref}}
+  cancel-in-progress: ${{github.ref_type != 'tag'}}
 permissions:
   contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -34,6 +40,30 @@ jobs:
       - name: Make Maven Wrapper executable
         working-directory: backend
         run: chmod +x mvnw
+      - name: Resolve and validate project version
+        id: version
+        working-directory: backend
+        run: |
+          ./mvnw -B -q help:evaluate \
+            -Dexpression=project.version \
+            -Doutput="$RUNNER_TEMP/backend-version.txt"
+
+          VERSION=$(cat "$RUNNER_TEMP/backend-version.txt")
+
+          echo "Project version: $VERSION"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "Invalid release version: $VERSION"
+              exit 1
+            fi
+
+            if [[ "$GITHUB_REF_NAME" != "v$VERSION" ]]; then
+              echo "Git tag and Maven version do not match."
+              exit 1
+            fi
+          fi
 
       - name: Build and test backend
         working-directory: backend
@@ -55,7 +85,15 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: >-
+      github.event_name == 'push' &&
+      (
+        github.ref_type == 'tag' ||
+        (
+          github.ref == 'refs/heads/main' &&
+          endsWith(needs.build.outputs.version, '-SNAPSHOT')
+        )
+      )
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -117,7 +155,7 @@ jobs:
         uses: docker/setup-buildx-action@v4
 
       - name: Login to GitHub Container Registry
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.event_name == 'push'
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -129,23 +167,25 @@ jobs:
         with:
           context: ./backend
           file: ./backend/Dockerfile
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          push: ${{ github.event_name == 'push' }}
           tags: |
-            ghcr.io/pben9912/staymanager-backend:latest
+            ghcr.io/pben9912/staymanager-backend:${{ github.ref_type == 'tag' && needs.build.outputs.version || 'latest' }}
             ghcr.io/pben9912/staymanager-backend:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.build.outputs.version }}
 
       - name: Build and publish frontend Docker image
         uses: docker/build-push-action@v7
         with:
           context: ./frontend
           file: ./frontend/Dockerfile
-          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          push: ${{ github.event_name == 'push' }}
           tags: |
-            ghcr.io/pben9912/staymanager-frontend:latest
+            ghcr.io/pben9912/staymanager-frontend:${{ github.ref_type == 'tag' && needs.build.outputs.version || 'latest' }}
             ghcr.io/pben9912/staymanager-frontend:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ needs.build.outputs.version }}
